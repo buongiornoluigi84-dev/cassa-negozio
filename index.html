@@ -9,8 +9,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Cassa"/>
   <title>Cassa — Il mio negozio</title>
-  <!-- v2.7 -->
+  <!-- v2.8 -->
   <link rel="manifest" href="/cassa-negozio/manifest.json"/>
+  <link rel="apple-touch-icon" sizes="180x180" href="/cassa-negozio/icon-180.png"/>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet"/>
   <style>
@@ -243,6 +244,11 @@
     .week-off-row { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
     .week-off-label { font-size: 13px; font-weight: 600; }
     .week-off-hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .check-box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; margin-top: 8px; font-size: 13px; line-height: 1.7; }
+    .check-box h4 { font-size: 11px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); margin: 10px 0 4px; }
+    .check-box h4:first-child { margin-top: 0; }
+    .check-ok  { color: var(--green); font-weight: 600; }
+    .check-bad { color: var(--red); font-family: 'DM Mono', monospace; font-size: 12px; }
     .off-info { font-size: 12px; color: var(--muted); background: var(--surface); border: 1px dashed var(--red); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; line-height: 1.6; }
 
     /* SPINNER */
@@ -317,7 +323,25 @@
     </div>
 
     <div class="setup-section">
+      <p class="setup-section-title">Controllo dati</p>
+      <button class="btn-accent" id="btn-checkdates" onclick="checkDates()" style="margin-bottom:0">🔍 CONTROLLA DATE</button>
+      <div class="setup-row-hint" id="checkdates-hint" style="max-width:none;margin-top:6px">Cerca date doppie e mancanti in DailyRevenue, dal 1° gennaio fino a ieri. Non modifica niente.</div>
+      <div id="checkdates-result"></div>
+    </div>
+
+    <div class="setup-section">
       <p class="setup-section-title">📋 Changelog versioni</p>
+
+      <div class="changelog-item">
+        <div class="changelog-version">v2.8</div>
+        <div class="changelog-date">Gennaio 2027</div>
+        <div class="changelog-list">
+          • Pulsante "Controlla date": date doppie e mancanti dell'anno<br/>
+          • Il backend rifiuta una data già registrata (niente più doppioni)<br/>
+          • Se il salvataggio sembra fallito, l'app ricontrolla prima di riattivare Salva<br/>
+          • Icona dell'app anche su iPhone
+        </div>
+      </div>
 
       <div class="changelog-item">
         <div class="changelog-version">v2.7</div>
@@ -422,7 +446,7 @@
 
   <header class="app-header">
     <div>
-      <p class="app-logo">Dolce Vita &nbsp;<span class="app-version">v2.7</span></p>
+      <p class="app-logo">Dolce Vita &nbsp;<span class="app-version">v2.8</span></p>
       <p class="app-name">Cassa</p>
     </div>
     <div class="header-btns">
@@ -806,9 +830,53 @@ async function saveEntry() {
   const res = await apiPost({ action:'addRevenue', date, cash, card, justeat, notes, forecast:dbForecast, lastyear:dbLastYear, dayoff: dayOff?'1':'0' });
   if (res&&res.status==='success') {
     showToast('Salvato! ✓'); btn.textContent='GIÀ REGISTRATA ✓'; btn.style.opacity='0.45'; dayOffLocked = true;
+  } else if (res&&res.status==='exists') {
+    showToast('Data già registrata',true); btn.textContent='GIÀ REGISTRATA ✓'; btn.style.opacity='0.45'; dayOffLocked = true;
   } else {
-    showToast('Errore nel salvataggio',true); btn.disabled=false; btn.style.opacity='1'; btn.textContent='SALVA INCASSO';
+    // v2.8 — risposta persa: ricontrollo se la riga è stata scritta comunque
+    btn.textContent='Verifica...';
+    const chk = await apiGet({ action:'getDateInfo', date });
+    if (chk && chk.existing) {
+      showToast('Salvato! ✓'); btn.textContent='GIÀ REGISTRATA ✓'; btn.style.opacity='0.45'; dayOffLocked = true;
+    } else {
+      showToast('Errore nel salvataggio',true); btn.disabled=false; btn.style.opacity='1'; btn.textContent='SALVA INCASSO';
+    }
   }
+}
+
+// ── CONTROLLA DATE (v2.8) ──
+const DOW_SHORT = ['Dom','Lun','Mar','Mer','Gio','Ven','Sab'];
+function ddmmyyyy(d) {
+  return String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
+}
+function dowOf(str) {
+  const [d,m,y] = str.split('/').map(Number);
+  return DOW_SHORT[new Date(y,m-1,d).getDay()];
+}
+async function checkDates() {
+  const btn = document.getElementById('btn-checkdates');
+  const out = document.getElementById('checkdates-result');
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate()-1);
+  const startDate = '01/01/'+yesterday.getFullYear();
+  const endDate   = ddmmyyyy(yesterday);
+
+  btn.disabled = true; btn.textContent = 'Controllo in corso...';
+  out.innerHTML = '';
+  const res = await apiGet({ action:'checkDates', startDate, endDate });
+  btn.disabled = false; btn.textContent = '🔍 CONTROLLA DATE';
+
+  if (!res || !res.missing) { showToast('Errore di connessione', true); return; }
+
+  let html = `<h4>Periodo ${startDate} — ${endDate} · ${res.checked} giorni</h4>`;
+  html += '<h4>Date doppie</h4>';
+  html += res.duplicates.length
+    ? res.duplicates.map(x => `<div class="check-bad">${dowOf(x.date)} ${x.date} × ${x.rows.length} — righe ${x.rows.join(', ')}</div>`).join('')
+    : '<div class="check-ok">Nessun doppione ✓</div>';
+  html += '<h4>Date mancanti</h4>';
+  html += res.missing.length
+    ? res.missing.map(x => `<div class="check-bad">${dowOf(x)} ${x}</div>`).join('')
+    : '<div class="check-ok">Nessuna data mancante ✓</div>';
+  out.innerHTML = `<div class="check-box">${html}</div>`;
 }
 
 // ── TAB ──
@@ -1102,7 +1170,7 @@ function exportPDF() {
     ${result.querySelector('.off-info')?`<p style="font-size:12px;color:#c00;margin-bottom:12px">${result.querySelector('.off-info').textContent}</p>`:''}
     <table>${rows}</table>
     ${noteItems?`<h2>📝 Note del periodo</h2><table>${noteItems}</table>`:''}
-    <p style="color:#999;font-size:11px;margin-top:30px">Generato il ${new Date().toLocaleDateString('it-IT')} • Cassa App v2.7</p>
+    <p style="color:#999;font-size:11px;margin-top:30px">Generato il ${new Date().toLocaleDateString('it-IT')} • Cassa App v2.8</p>
     </body></html>`;
 
   const blob = new Blob([html], { type: 'text/html' });
